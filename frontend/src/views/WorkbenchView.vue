@@ -52,6 +52,8 @@
           <td class="row-actions">
             <button v-for="action in meta.actions" :key="action" class="link" type="button"
               :data-testid="`action-${row.id}-${action}`" @click="runAction(action, row)">{{ action }}</button>
+            <button v-if="meta.key === 'data_qc'" class="link" type="button"
+              :data-testid="`issue-${row.id}`" @click="issueReport(row)">按剖面签发</button>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -59,6 +61,34 @@
         </tr>
       </tbody>
     </table>
+
+    <section v-if="meta.key === 'data_qc'" class="reference-panel">
+      <h3>资料员可领取的可复算报告</h3>
+      <p v-if="!reports.length" class="empty-state">暂无可领取报告；待处理剖面需补报复测后才能签发。</p>
+      <table v-else class="data-table">
+        <thead>
+          <tr><th>剖面</th><th>来源轮次</th><th>异常数量</th><th>质控标准</th><th>可领取说明</th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="report in reports" :key="report.issuance_id" :data-testid="`report-${report.profile_key}`">
+            <td>{{ report.profile_key }}</td>
+            <td>第 {{ report.measurement_round }} 轮 / 版本 v{{ report.measurement_version }}</td>
+            <td>{{ report.异常值个数 }}</td>
+            <td>{{ report.质控标准 }} v{{ report.标准版本 }}</td>
+            <td>{{ reportSummary(report) }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <div v-if="pendingRequests.length" class="failed-requests">
+        <h4>待补办检查项</h4>
+        <ul>
+          <li v-for="request in pendingRequests" :key="request.id">
+            {{ request.profile_key || '未知剖面' }}：{{ missingChecksOf(request) }}
+            <span class="request-reason">（{{ request.reason }}）</span>
+          </li>
+        </ul>
+      </div>
+    </section>
 
     <div v-if="showCreate" class="modal-backdrop" data-testid="create-modal">
       <form class="modal" @submit.prevent="submitCreate">
@@ -85,7 +115,18 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { createEntry, downloadEntries, listEntries, moduleMeta, runAction as applyAction } from '@/api/backend-service'
+import {
+  createEntry,
+  downloadEntries,
+  fetchIssuanceRequests,
+  fetchReferenceableReports,
+  issueProfileReport,
+  listEntries,
+  moduleMeta,
+  runAction as applyAction,
+} from '@/api/backend-service'
+import { missingChecksOf, reportSummary } from '@/domain/qc_issuance'
+import type { QcIssuanceRequest, ReferenceableReport } from '@/domain/qc_issuance'
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
@@ -98,6 +139,9 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const reports = ref<ReferenceableReport[]>([])
+const issuanceRequests = ref<QcIssuanceRequest[]>([])
+const pendingRequests = computed(() => issuanceRequests.value.filter((item) => item.status === '待补办'))
 
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
@@ -141,11 +185,33 @@ async function runAction(action: string, row: EntryRow) {
   } catch (e) { errorMessage.value = e instanceof Error ? e.message : '操作失败' }
 }
 
+async function issueReport(row: EntryRow) {
+  errorMessage.value = ''
+  try {
+    const r = await issueProfileReport(Number(row.id), { 质控人: String(row.质控人 ?? '') })
+    if (!r.ok) throw new Error(r.message)
+    await reload()
+  } catch (e) { errorMessage.value = e instanceof Error ? e.message : '签发失败' }
+}
+
+async function loadReferenceData() {
+  if (meta.key !== 'data_qc') return
+  try {
+    const [nextReports, nextRequests] = await Promise.all([
+      fetchReferenceableReports(),
+      fetchIssuanceRequests(),
+    ])
+    reports.value = nextReports
+    issuanceRequests.value = nextRequests
+  } catch (e) { errorMessage.value = e instanceof Error ? e.message : '可领取报告读取失败' }
+}
+
 async function reload() {
   errorMessage.value = ''
   try {
     const payload = await listEntries(meta.key, filters.value)
     rows.value = payload.items; total.value = payload.total
+    await loadReferenceData()
   } catch (e) { errorMessage.value = e instanceof Error ? e.message : '业务列表读取失败' }
 }
 
@@ -158,4 +224,10 @@ onMounted(reload)
 .create-field { display:flex; flex-direction:column; gap:4px; margin-bottom:12px; }
 .create-field span { font-size:13px; color:var(--text-secondary,#4a5568); }
 .create-field input { padding:6px 8px; border:1px solid var(--border-color,#e2e8f0); border-radius:4px; font-size:13px; }
+.reference-panel { margin-top:24px; }
+.reference-panel h3 { font-size:15px; margin-bottom:8px; }
+.failed-requests { margin-top:12px; padding:12px; background:#fff8f0; border:1px solid #f0c48a; border-radius:6px; }
+.failed-requests h4 { font-size:13px; margin:0 0 6px; }
+.failed-requests ul { margin:0; padding-left:18px; font-size:13px; }
+.request-reason { color:var(--text-secondary,#718096); }
 </style>

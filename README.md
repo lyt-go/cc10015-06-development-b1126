@@ -77,5 +77,23 @@ npm run dev
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
 
+## 质控签发
+
+水文剖面的质控以「测量站位 + 测量深度」作为剖面身份，同一剖面可有多轮复测。
+
+- `POST /api/data_qc/{id}/actions`（`action=签发报告`）或
+  `POST /api/data_qc/{id}/profile-issuance`：按剖面检查结论签发可复算报告。
+  待处理异常值非空、异常值个数缺失（空结果不等于 0 异常）、检查项未通过
+  都会拒绝签发，并在 `GET /api/qc-issuance/requests?status=待补办` 留下需要
+  补办的检查项。
+- `POST /api/hydro_measure/{id}/retest`：为同剖面补报复测，轮次和测量版本递增。
+- `GET /api/qc-issuance/reports`：资料员可领取的报告，包含异常数量和来源轮次；
+  复测未签发时，仍返回上一次实际签发的轮次并标注 `is_latest_round=false`。
+- `POST /api/hydro_measure/reference-requests`：按剖面申请引用，只放行实际签发
+  的那一轮；剖面退回重测转入待处理后一律阻止。
+- `GET /api/qc-issuance/{id}/recompute`：按签发时固化的标准版本、异常数和测量
+  版本复算；标准随后调整也不改写旧签发单。
+- `POST /api/qc-criteria`：调整质控判定标准，生成新版本并重新判定复测。
+
 领域：应用开发
 子方向：服务端开发

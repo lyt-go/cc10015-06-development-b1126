@@ -13,6 +13,14 @@ from app.seed import SEED_ROWS
 
 
 class Store:
+    # 仅作为业务联动明细表使用，不进入模块概览和健康检查计数。
+    INTERNAL_TABLES = frozenset({
+        "qc_criteria",
+        "qc_issuance",
+        "qc_issuance_request",
+        "hydro_reference",
+    })
+
     def __init__(self) -> None:
         self._tables: dict[str, list[dict[str, Any]]] = {}
         self._idempotent_keys: set[str] = set()
@@ -29,6 +37,20 @@ class Store:
         self._tables = {
             name: [dict(row) for row in rows] for name, rows in SEED_ROWS.items()
         }
+        # 质控判定标准的版本化台账：标准调整后保留历史版本，旧签发单按签发时版本回查。
+        self._tables["qc_criteria"] = [
+            {
+                "id": 1,
+                "name": "CTD剖面标准质控",
+                "version": 1,
+                "max_abnormal": 0,
+                "required_checks": ["温度剖面完整性", "盐度剖面完整性", "异常值统计"],
+                "effective": True,
+            },
+        ]
+        self._tables["qc_issuance"] = []
+        self._tables["qc_issuance_request"] = []
+        self._tables["hydro_reference"] = []
         self._idempotent_keys.clear()
         self._rollback_log.clear()
 
@@ -44,7 +66,7 @@ class Store:
             return self._locks[key]
 
     def module_names(self) -> list[str]:
-        return sorted(self._tables)
+        return sorted(name for name in self._tables if name not in self.INTERNAL_TABLES)
 
     def rows(self, module: str) -> list[dict[str, Any]]:
         return self._tables.setdefault(module, [])
@@ -73,6 +95,20 @@ class Store:
             entry_copy = dict(entry)
             rows.append(entry_copy)
             return entry_copy
+
+    def append_with_id(self, module: str, entry: dict[str, Any]) -> dict[str, Any]:
+        """在模块追加锁内分配自增 id 并追加，避免并发下 id 冲突。"""
+        lock = self._get_lock(f"{module}:append")
+        with lock:
+            rows = self.rows(module)
+            entry_copy = dict(entry)
+            entry_copy["id"] = max((int(r.get("id", 0)) for r in rows), default=0) + 1
+            rows.append(entry_copy)
+            return entry_copy
+
+    def lock_for(self, key: str) -> threading.Lock:
+        """按业务键取锁；同一剖面/同一记录的操作应复用同一把锁。"""
+        return self._get_lock(key)
 
     def is_idempotent(self, key: str) -> bool:
         """检查幂等键是否已存在（不写入）。"""

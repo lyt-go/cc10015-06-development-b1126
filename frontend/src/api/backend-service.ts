@@ -1,6 +1,7 @@
 import { request } from './client'
 import { moduleMeta } from '@/data/modules'
 import type { ActionResult, EntryRow, OverviewResult, PageResult } from '@/data/types'
+import type { QcIssuanceRequest, ReferenceableReport } from '@/domain/qc_issuance'
 
 export { moduleMeta }
 
@@ -29,12 +30,43 @@ export async function runAction(
   key: string,
   id: number,
   action: string,
+  values: Record<string, unknown> = {},
 ): Promise<ActionResult> {
   const response = await request(`/api/${key}/${id}/actions`, {
     method: 'POST',
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, values }),
   })
   return await response.json()
+}
+
+/** 按剖面检查结论签发可复算报告，可指定测量轮次或测量 id。 */
+export async function issueProfileReport(
+  qcId: number,
+  values: Record<string, unknown> = {},
+): Promise<ActionResult> {
+  const response = await request(`/api/data_qc/${qcId}/profile-issuance`, {
+    method: 'POST',
+    body: JSON.stringify(values),
+  })
+  return await response.json()
+}
+
+export async function fetchReferenceableReports(): Promise<ReferenceableReport[]> {
+  const response = await request('/api/qc-issuance/reports')
+  if (!response.ok) throw new Error('可领取报告读取失败')
+  return (await response.json()).items
+}
+
+export async function fetchIssuanceRequests(): Promise<QcIssuanceRequest[]> {
+  const response = await request('/api/qc-issuance/requests')
+  if (!response.ok) throw new Error('签发请求读取失败')
+  return (await response.json()).items
+}
+
+export async function fetchIssuances(): Promise<Record<string, unknown>[]> {
+  const response = await request('/api/qc-issuance')
+  if (!response.ok) throw new Error('签发单读取失败')
+  return (await response.json()).items
 }
 
 export async function downloadEntries(

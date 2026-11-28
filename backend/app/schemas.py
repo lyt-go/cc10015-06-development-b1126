@@ -29,3 +29,5 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+    # 动作可携带业务入参：复测数据、检查结论、异常值个数等。
+    values: dict[str, Any] = Field(default_factory=dict)
